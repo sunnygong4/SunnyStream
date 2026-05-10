@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SunnyCinema - Admin</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a0a;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      padding: 2rem;
+      max-width: 800px;
+      margin: 0 auto;
+    }
+    h1 { margin-bottom: 1.5rem; }
+    #login-form { margin-bottom: 2rem; }
+    #login-form input {
+      padding: 0.6rem 1rem;
+      border-radius: 6px;
+      border: 1px solid #333;
+      background: #1a1a1a;
+      color: #fff;
+      font-size: 1rem;
+      margin-right: 0.5rem;
+    }
+    button {
+      padding: 0.6rem 1.2rem;
+      border-radius: 6px;
+      border: none;
+      background: #e50914;
+      color: #fff;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button:hover { background: #f40612; }
+    button:disabled { background: #444; cursor: not-allowed; }
+    #panel { display: none; }
+    .section {
+      background: #1a1a1a;
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+    .section h2 { margin-bottom: 1rem; font-size: 1.2rem; color: #ccc; }
+    .movie-list { list-style: none; }
+    .movie-list li {
+      padding: 0.7rem 1rem;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: background 0.15s;
+    }
+    .movie-list li:hover { background: #2a2a2a; }
+    .movie-list li.active { background: #1a3a1a; border: 1px solid #2d6b2d; }
+    .controls { display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: center; }
+    .controls button { min-width: 80px; }
+    #seek-slider {
+      flex: 1;
+      min-width: 200px;
+      accent-color: #e50914;
+    }
+    #time-display { color: #888; font-size: 0.9rem; min-width: 120px; }
+    #status {
+      margin-top: 1rem;
+      padding: 0.8rem;
+      background: #111;
+      border-radius: 6px;
+      color: #888;
+      font-size: 0.9rem;
+    }
+    .back-link { color: #888; text-decoration: none; font-size: 0.9rem; }
+    .back-link:hover { color: #fff; }
+    .empty { color: #666; font-style: italic; }
+  </style>
+</head>
+<body>
+  <a href="/" class="back-link">&larr; Back to cinema</a>
+  <h1>Admin Panel</h1>
+
+  <div id="login-form">
+    <input type="password" id="password" placeholder="Admin password" />
+    <button onclick="login()">Login</button>
+    <span id="login-error" style="color:#e50914; margin-left:1rem;"></span>
+  </div>
+
+  <div id="panel">
+    <div class="section">
+      <h2>Movies</h2>
+      <ul class="movie-list" id="movie-list"></ul>
+      <button onclick="loadMovies()" style="margin-top:1rem; background:#333;">Refresh List</button>
+    </div>
+
+    <div class="section">
+      <h2>Playback Controls</h2>
+      <div class="controls">
+        <button id="btn-play" onclick="doPlay()">Play</button>
+        <button id="btn-pause" onclick="doPause()">Pause</button>
+        <input type="range" id="seek-slider" min="0" max="100" step="0.1" value="0" />
+        <span id="time-display">0:00 / 0:00</span>
+      </div>
+      <div id="status">No movie selected</div>
+    </div>
+
+    <div class="section">
+      <h2>Preview</h2>
+      <video id="preview" style="width:100%; max-height:300px; background:#000; border-radius:6px;" playsinline></video>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let password = "";
+    let currentState = {};
+    const preview = document.getElementById("preview");
+    const seekSlider = document.getElementById("seek-slider");
+    const timeDisplay = document.getElementById("time-display");
+    let previewMovie = null;
+    let seeking = false;
+
+    function login() {
+      password = document.getElementById("password").value;
+      fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      }).then((r) => {
+        if (r.ok) {
+          document.getElementById("login-form").style.display = "none";
+          document.getElementById("panel").style.display = "block";
+          loadMovies();
+        } else {
+          document.getElementById("login-error").textContent = "Wrong password";
+        }
+      });
+    }
+
+    document.getElementById("password").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") login();
+    });
+
+    function loadMovies() {
+      fetch("/api/movies")
+        .then((r) => r.json())
+        .then((movies) => {
+          const list = document.getElementById("movie-list");
+          if (movies.length === 0) {
+            list.innerHTML = '<li class="empty">No movies found. Drop files into the /movies folder.</li>';
+            return;
+          }
+          list.innerHTML = movies
+            .map(
+              (m) =>
+                `<li onclick="selectMovie('${m.replace(/'/g, "\\'")}')" class="${currentState.currentMovie === m ? "active" : ""}">${m.replace(/\.[^.]+$/, "")}<span style="color:#666;font-size:0.8rem">${m.split(".").pop().toUpperCase()}</span></li>`
+            )
+            .join("");
+        });
+    }
+
+    function selectMovie(movie) {
+      socket.emit("admin:select", { movie, password });
+    }
+
+    function doPlay() {
+      socket.emit("admin:play", { password });
+    }
+
+    function doPause() {
+      socket.emit("admin:pause", { password });
+    }
+
+    seekSlider.addEventListener("input", () => { seeking = true; });
+    seekSlider.addEventListener("change", () => {
+      seeking = false;
+      const time = (seekSlider.value / 100) * (preview.duration || 0);
+      socket.emit("admin:seek", { time, password });
+    });
+
+    function fmt(s) {
+      if (!s || !isFinite(s)) return "0:00";
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = Math.floor(s % 60);
+      return h > 0
+        ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
+        : `${m}:${String(sec).padStart(2, "0")}`;
+    }
+
+    socket.on("sync", (s) => {
+      currentState = s;
+      const status = document.getElementById("status");
+
+      if (!s.currentMovie) {
+        status.textContent = "No movie selected";
+        preview.pause();
+        preview.removeAttribute("src");
+        previewMovie = null;
+        return;
+      }
+
+      status.textContent = `Now: ${s.currentMovie} | ${s.playing ? "Playing" : "Paused"} at ${fmt(s.currentTime)}`;
+
+      if (previewMovie !== s.currentMovie) {
+        previewMovie = s.currentMovie;
+        preview.src = "/video/" + encodeURIComponent(s.currentMovie);
+        preview.load();
+      }
+
+      if (Math.abs(preview.currentTime - s.currentTime) > 1.5) {
+        preview.currentTime = s.currentTime;
+      }
+      if (s.playing) preview.play().catch(() => {});
+      else {
+        preview.pause();
+        preview.currentTime = s.currentTime;
+      }
+
+      loadMovies();
+    });
+
+    preview.addEventListener("timeupdate", () => {
+      if (!seeking && preview.duration) {
+        seekSlider.value = (preview.currentTime / preview.duration) * 100;
+        timeDisplay.textContent = `${fmt(preview.currentTime)} / ${fmt(preview.duration)}`;
+      }
+    });
+  </script>
+</body>
+</html>
